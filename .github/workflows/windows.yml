@@ -5,12 +5,142 @@ on:
     branches: [main, master]
 permissions:
   contents: read
+jobs:name: Dooming - Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
 jobs:
   windows:
     runs-on: windows-2022
     defaults:
       run:
         shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel git
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-autotools
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL2_mixer
+            mingw-w64-ucrt-x86_64-SDL2_net
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libsamplerate
+            mingw-w64-ucrt-x86_64-python-pillow
+      - name: Compile
+        run: |
+          autoreconf -fiv
+          ./configure CFLAGS='-O2 -DNDEBUG'
+          make -j$(nproc)
+      - name: Package
+        run: |
+          mkdir -p dist
+          find src -type f -name "crispy-doom*.exe" -exec cp {} dist/ \;
+          test -f dist/crispy-doom.exe
+          test -f dist/crispy-doom-setup.exe
+          strip dist/*.exe
+          # Collect transitive MinGW runtime dependencies.
+          while :; do
+            before=$(find dist -iname '*.dll' | wc -l)
+            for binary in dist/*.exe dist/*.dll; do
+              [ -f "$binary" ] || continue
+              while read -r dll; do
+                if [ -f "/ucrt64/bin/$dll" ]; then
+                  cp -n "/ucrt64/bin/$dll" dist/ || true
+                fi
+              done < <(objdump -p "$binary" | awk '/DLL Name:/ {print $3}')
+            done
+            after=$(find dist -iname '*.dll' | wc -l)
+            [ "$before" != "$after" ] || break
+          done
+          cp COPYING dist/
+          git archive --format=zip --output=dist/engine-source.zip HEAD
+          git -C quickcheck archive --format=zip --output="$PWD/dist/quickcheck-source.zip" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dooming-Windows-x64
+          path: dist/
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {name: Dooming - Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel git
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-autotools
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL2_mixer
+            mingw-w64-ucrt-x86_64-SDL2_net
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libsamplerate
+            mingw-w64-ucrt-x86_64-python-pillow
+      - name: Compile
+        run: |
+          autoreconf -fiv
+          ./configure CFLAGS='-O2 -DNDEBUG'
+          make -j$(nproc)
+      - name: Package
+        run: |
+          mkdir -p dist
+          find src -type f -name "crispy-doom*.exe" -exec cp {} dist/ \;
+          test -f dist/crispy-doom.exe
+          test -f dist/crispy-doom-setup.exe
+          strip dist/*.exe
+          # Collect transitive MinGW runtime dependencies.
+          while :; do
+            before=$(find dist -iname '*.dll' | wc -l)
+            for binary in dist/*.exe dist/*.dll; do
+              [ -f "$binary" ] || continue
+              while read -r dll; do
+                if [ -f "/ucrt64/bin/$dll" ]; then
+                  cp -n "/ucrt64/bin/$dll" dist/ || true
+                fi
+              done < <(objdump -p "$binary" | awk '/DLL Name:/ {print $3}')
+            done
+            after=$(find dist -iname '*.dll' | wc -l)
+            [ "$before" != "$after" ] || break
+          done
+          cp COPYING dist/
+          git archive --format=zip --output=dist/engine-source.zip HEAD
+          git -C quickcheck archive --format=zip --output="$PWD/dist/quickcheck-source.zip" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dooming-Windows-x64
+          path: dist/
+          if-no-files-found: error
+0}
     steps:
       - uses: actions/checkout@v4
         with:
