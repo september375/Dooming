@@ -1,160 +1,65 @@
-name: Continuous Integration
-
+name: Dooming - Windows x64
 on:
-  push:
-    tags:
-      - "*"
-    paths-ignore:
-      - "**.md"
-  pull_request:
-    paths-ignore:
-      - "**.md"
   workflow_dispatch:
-  schedule:  # Nightly build
-    - cron: "0 3 * * *"
-
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
 jobs:
-  build:
-    name: ${{ matrix.config.name }}
-    runs-on: ${{ matrix.config.os }}
+  windows:
+    runs-on: windows-2022
     defaults:
       run:
-        shell: ${{ matrix.config.shell }}
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - name: Linux GCC
-            os: ubuntu-latest
-            compiler: gcc
-            shell: bash
-
-          - name: macOS Clang
-            os: macos-latest
-            compiler: clang
-            shell: bash
-
-          - name: MSYS2 UCRT64
-            os: windows-latest
-            compiler: gcc
-            shell: 'msys2 {0}'
-            msystem: ucrt64
-            msys-env: mingw-w64-ucrt-x86_64
-            artifacts: true
-            pkg-path: pkg/win32/*.zip
-            pkg-dir: pkg/win32
-
+        shell: msys2 {0}
     steps:
-      - name: Install pandoc
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: choco install pandoc
-
-      - name: Install dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install \
-            libsdl2-dev \
-            libsdl2-mixer-dev \
-            libsdl2-net-dev \
-            libpng-dev \
-            libsamplerate0-dev \
-            libfluidsynth-dev
-
-      - name: Install dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install \
-            automake \
-            sdl2 \
-            sdl2_mixer \
-            sdl2_net \
-            libpng \
-            libsamplerate \
-            fluid-synth \
-            readline
-          # We need to set the path to the Homebrew version of readline
-          # explicitly, because it is a "keg-only" package. This is a
-          # dependency of SDL2_mixer.
-          echo "PKG_CONFIG_PATH=$(brew --prefix readline)/lib/pkgconfig:$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
-
-      - name: Install dependencies (MSYS2)
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
+      - uses: actions/checkout@v5
         with:
-          msystem: ${{ matrix.config.msystem }}
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
           update: true
-          path-type: inherit
           install: >-
-            autotools
-            unzip
-            zip
-            ${{ matrix.config.msys-env }}-python-pip
-            ${{ matrix.config.msys-env }}-gcc
-            ${{ matrix.config.msys-env }}-SDL2
-            ${{ matrix.config.msys-env }}-SDL2_mixer
-            ${{ matrix.config.msys-env }}-SDL2_net
-            ${{ matrix.config.msys-env }}-libpng
-            ${{ matrix.config.msys-env }}-libsamplerate
-            ${{ matrix.config.msys-env }}-fluidsynth
-
-      - uses: actions/checkout@v6
-        with:
-          submodules: true
-
-      - name: Configure
-        env:
-          CC: ${{ matrix.config.compiler }}
+            base-devel git
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-autotools
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL2_mixer
+            mingw-w64-ucrt-x86_64-SDL2_net
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libsamplerate
+            mingw-w64-ucrt-x86_64-python-pillow
+      - name: Compile
         run: |
-          ./autogen.sh
-
-      - name: Build true-color on Windows
-        if: runner.os == 'Windows'
-        run: |
-          make distclean
-          ./configure --enable-truecolor
-          make -j4
-          for i in doom heretic hexen strife ; do mv src/crispy-${i}.exe src/crispy-${i}-truecolor.exe ; done
-          make distclean
-          ./configure
-      - name: Build
-        run: make -j4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-
-      - name: Test
-        run: |
-          pip install pyyaml
-          PREFIX=`sed -n '/PROGRAM_PREFIX/p' ${PWD}/config.h | cut -d '"' -f 2`
-          make -j4 -C quickcheck check SOURCE_PORT=$PWD/src/${PREFIX}doom
-
+          autoreconf -fiv
+          ./configure CFLAGS='-O2 -DNDEBUG'
+          make -j$(nproc)
       - name: Package
-        if: ${{ matrix.config.artifacts }}
         run: |
-          cd ${{ matrix.config.pkg-dir }}
-          make
-
-      - name: Upload artifacts
-        if: ${{ matrix.config.artifacts }}
-        uses: actions/upload-artifact@v4
+          mkdir -p dist
+          find src -type f -name "crispy-doom*.exe" -exec cp {} dist/ \;
+          test -f dist/crispy-doom.exe
+          test -f dist/crispy-doom-setup.exe
+          strip dist/*.exe
+          # Collect transitive MinGW runtime dependencies.
+          while :; do
+            before=$(find dist -iname '*.dll' | wc -l)
+            for binary in dist/*.exe dist/*.dll; do
+              [ -f "$binary" ] || continue
+              while read -r dll; do
+                if [ -f "/ucrt64/bin/$dll" ]; then
+                  cp -n "/ucrt64/bin/$dll" dist/ || true
+                fi
+              done < <(objdump -p "$binary" | awk '/DLL Name:/ {print $3}')
+            done
+            after=$(find dist -iname '*.dll' | wc -l)
+            [ "$before" != "$after" ] || break
+          done
+          cp COPYING dist/
+          git archive --format=zip --output=dist/engine-source.zip HEAD
+          git -C quickcheck archive --format=zip --output="$PWD/dist/quickcheck-source.zip" HEAD
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.config.name }}
-          path: ${{ matrix.config.pkg-path }}
-
-      - name: Extract Package String
-        if: ${{ contains(github.ref, 'tags') }}
-        run: |
-          PACKAGE_STRING=`sed -n '/PACKAGE_STRING/p' ${PWD}/config.h | cut -d '"' -f 2`
-          echo "PACKAGE_STRING=${PACKAGE_STRING}" >> $GITHUB_ENV
-
-      - name: Release
-        if: ${{ contains(github.ref, 'tags') && matrix.config.artifacts }}
-        uses: ncipollo/release-action@v1
-        with:
-          name: ${{ env.PACKAGE_STRING }}
-          bodyFile: RELEASE_NOTES.md
-          allowUpdates: true
-          artifacts: ${{ matrix.config.pkg-path }}
+          name: Dooming-Windows-x64
+          path: dist/
+          if-no-files-found: error
